@@ -54,7 +54,18 @@
                 </p>
 
                 <div class="actions">
-                    <button wire:click="addToCart({{ $product->id }})" class="btn">Add to Cart</button>
+                    @if ($product->stock_count > 0)
+                        <button wire:click="addToCart({{ $product->id }})" class="btn">Add to Cart</button>
+                    @else
+                        <button 
+                            disabled 
+                            aria-disabled="true"
+                            title="Out Of Stock" 
+                            class="p-3 rounded-lg bg-red-600! text-white border border-red-600 cursor-not-allowed! opacity-75"
+                        >
+                            Out Of Stock
+                        </button>
+                    @endif
 
                     <div class="action">
                         <a href="{{ Route::has('product-reviews.create') ? route('product-reviews.create', $product->slug) : '#' }}" class="btn">Review Product</a>
