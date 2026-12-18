@@ -142,8 +142,8 @@
                                                     <img src="{{ asset("assets/images/brand-icons/icon-amex.svg") }}" alt="Amex Icon" />
                                                 </div>
                                             </div>
-                                        </label>
-                                    </div> --}}
+                                        </label> --}}
+                                    </div>
                                     <x-form-input-error field="payment_method" />
                                 </div>
 
