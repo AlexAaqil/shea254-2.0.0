@@ -85,7 +85,7 @@ class DarajaSTKPushController extends Controller
                 'BusinessShortCode' => env('MPESA_SHORTCODE'),
                 'Password'          => $password,
                 'Timestamp'         => $timestamp,
-                'TransactionType'   => 'CustomerBuyGoodsOnline', // Till number flow
+                'TransactionType'   => 'CustomerPayBillOnline', // TODO: Change to CustomerBuyGoodsOnline for Till number flow
                 'Amount'            => $amountInt,
                 'PartyA'            => $this->normalizePhone($phone),
                 'PartyB'            => env('MPESA_SHORTCODE'),
