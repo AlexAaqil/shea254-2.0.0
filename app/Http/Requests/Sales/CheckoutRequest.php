@@ -33,15 +33,11 @@ class CheckoutRequest extends FormRequest
             
             'additional_information' => ['nullable', 'string', 'max:255'],
 
-            'payment_method' => ['required', Rule::in(['kcb_mpesa', 'paystack'])],
+            'payment_method' => ['required', Rule::in(['kcb_mpesa', 'paystack', 'mpesa'])],
         ];
 
-        if ($this->input('payment_method') === 'kcb_mpesa') {
-            $rules['phone_number'] = [
-                'required',
-                'regex:/^254(7|1)\d{8}$/',
-                'size:12'
-            ];
+        if ($this->input('payment_method') === 'mpesa' || $this->input('payment_method') === 'kcb_mpesa') {
+            $rules['phone_number'] = ['required', 'regex:/^254(7|1)\d{8}$/', 'size:12'];
         } else {
             $rules['phone_number'] = [
                 'required',
@@ -63,7 +59,7 @@ class CheckoutRequest extends FormRequest
             'email.email' => 'Please enter a valid email address.',
             
             'phone_number.required' => 'Phone number is required.',
-            'phone_number.regex' => $this->input('payment_method') === 'kcb_mpesa' 
+            'phone_number.regex' => $this->input('payment_method') === 'kcb_mpesa' || $this->input('payment_method') === 'mpesa' 
                 ? 'For M-Pesa, use format 2547XXXXXXXX or 2541XXXXXXXX (e.g., 254712345678).' 
                 : 'Please enter a valid phone number with country code (e.g., +1234567890).',
             'phone_number.size' => 'M-Pesa number must be exactly 12 digits (254 followed by 9 digits).',
@@ -71,7 +67,7 @@ class CheckoutRequest extends FormRequest
             'phone_number.max' => 'Phone number must not exceed :max characters.',
             
             'payment_method.required' => 'Please select a payment method.',
-            'payment_method.in' => 'Invalid payment method selected. Choose MPesa or Paystack',
+            'payment_method.in' => 'Invalid payment method selected.',
             
             'delivery_method.required' => 'Please select a delivery method.',
             'location.required_if' => 'Please select a delivery location.',
@@ -95,7 +91,7 @@ class CheckoutRequest extends FormRequest
             // Remove all whitespace
             $phoneNumber = preg_replace('/\s+/', '', $phoneNumber);
             
-            if ($paymentMethod === 'kcb_mpesa') {
+            if ($paymentMethod === 'kcb_mpesa' || $paymentMethod === 'mpesa') {
                 // For M-Pesa: Convert common Kenyan formats to the required 254 format
                 
                 // Remove any non-numeric characters
@@ -125,28 +121,4 @@ class CheckoutRequest extends FormRequest
 
         $this->replace($input);
     }
-
-    /**
-     * Configure the validator instance.
-     */
-    public function withValidator($validator)
-    {
-        $validator->after(function ($validator) {
-            // Additional validation logic if needed
-            $paymentMethod = $this->input('payment_method');
-            $phoneNumber = $this->input('phone_number');
-
-            if ($paymentMethod === 'kcb_mpesa') {
-                // Additional check: Ensure Safaricom numbers start with 7 or 1
-                // This is already covered by regex, but adding a clearer message
-                if ($phoneNumber && !preg_match('/^254[71]/', $phoneNumber)) {
-                    $validator->errors()->add(
-                        'phone_number', 
-                        'M-Pesa requires a Safaricom number starting with 07 or 01.'
-                    );
-                }
-            }
-        });
-    }
-
 }

@@ -114,11 +114,17 @@
                                 <div class="inputs">
                                     <div class="custom_radio_buttons">
                                         <label>
+                                            <input class="option_radio" type="radio" name="payment_method" value="mpesa" {{ old('payment_method', 'mpesa') === 'mpesa' ? 'checked' : '' }} checked>
+                                            <div class="image">
+                                                <img src="{{ asset("assets/images/brand-icons/icon-mpesa-2.svg") }}" alt="Mpesa Icon" />
+                                            </div>
+                                        </label>
+
+                                        {{-- <label>
                                             <input class="option_radio" type="radio" name="payment_method" value="kcb_mpesa" {{ old('payment_method', 'kcb_mpesa') === 'kcb_mpesa' ? 'checked' : '' }}>
                                             <div class="image">
                                                 <img src="{{ asset("assets/images/brand-icons/icon-mpesa-2.svg") }}" alt="Mpesa Icon" />
                                             </div>
-                                            {{-- <span>MPesa</span> --}}
                                         </label>
 
                                         <label>
@@ -136,9 +142,8 @@
                                                     <img src="{{ asset("assets/images/brand-icons/icon-amex.svg") }}" alt="Amex Icon" />
                                                 </div>
                                             </div>
-                                            {{-- <span>Card</span> --}}
                                         </label>
-                                    </div>
+                                    </div> --}}
                                     <x-form-input-error field="payment_method" />
                                 </div>
 
@@ -146,7 +151,7 @@
                                     <p style="margin: 0;">An STK Push will be sent to <span id="phone_display">{{ old('phone_number', $user?->phone_number) ?: 'your phone' }}</span>. Enter your PIN to complete payment.</p>
                                 </div>
 
-                                <div id="paystack_info" class="payment_info_box paystack_payment_info_box">
+                                {{-- <div id="paystack_info" class="payment_info_box paystack_payment_info_box">
                                     <p style="margin: 0 0 10px;">You'll be redirected to Paystack's secure payment page where you can enter your card details.</p>
                                     <p style="margin: 0; font-size: 14px;">We accept:</p>
                                     <ul style="margin: 5px 0 0 20px;">
@@ -169,7 +174,7 @@
                                             <span>American Express</span>
                                         </li>
                                     </ul>
-                                </div>
+                                </div> --}}
                             </div>
 
                             <div class="inputs">
@@ -324,35 +329,35 @@
             areaSelect.dispatchEvent(new Event('change'));
         @endif
 
-        function togglePaymentInfo() {
-            const selectedPayment = document.querySelector("input[name='payment_method']:checked")?.value;
+        // function togglePaymentInfo() {
+        //     const selectedPayment = document.querySelector("input[name='payment_method']:checked")?.value;
 
-            mpesaInfo.style.display = 'none';
-            paystackInfo.style.display = 'none';
+        //     mpesaInfo.style.display = 'none';
+        //     paystackInfo.style.display = 'none';
             
-            if (selectedPayment === 'paystack') {
-                paystackInfo.style.display = 'block';
-            } else {
-                mpesaInfo.style.display = 'block';
-            }
+        //     if (selectedPayment === 'paystack') {
+        //         paystackInfo.style.display = 'block';
+        //     } else {
+        //         mpesaInfo.style.display = 'block';
+        //     }
 
-            // Update the phone number in M-Pesa info
-            if (mpesaInfo.style.display !== 'none') {
-                const phoneDisplay = document.getElementById('phone_display');
-                const phoneInput = document.querySelector('input[name="phone_number"]');
-                if (phoneDisplay && phoneInput) {
-                    phoneDisplay.textContent = phoneInput.value || 'your phone';
-                }
-            }
-        }
+        //     // Update the phone number in M-Pesa info
+        //     if (mpesaInfo.style.display !== 'none') {
+        //         const phoneDisplay = document.getElementById('phone_display');
+        //         const phoneInput = document.querySelector('input[name="phone_number"]');
+        //         if (phoneDisplay && phoneInput) {
+        //             phoneDisplay.textContent = phoneInput.value || 'your phone';
+        //         }
+        //     }
+        // }
 
-        const paymentMethodRadios = document.querySelectorAll("input[name='payment_method']");
+        // const paymentMethodRadios = document.querySelectorAll("input[name='payment_method']");
     
-        paymentMethodRadios.forEach(radio => {
-            radio.addEventListener('change', togglePaymentInfo);
-        });
+        // paymentMethodRadios.forEach(radio => {
+        //     radio.addEventListener('change', togglePaymentInfo);
+        // });
 
-        togglePaymentInfo();
+        // togglePaymentInfo();
 
         // Update phone number in M-Pesa info when phone number changes
         const phoneInput = document.querySelector('input[name="phone_number"]');

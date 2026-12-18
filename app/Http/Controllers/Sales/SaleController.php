@@ -15,6 +15,7 @@ use App\Services\MetaConversionsApiService;
 use App\Http\Requests\Sales\CheckoutRequest;
 use Illuminate\Support\Str;
 use Illuminate\Support\Facades\Session;
+use App\Http\Controllers\Payments\DarajaSTKPushController;
 use App\Http\Controllers\Payments\KCBMpesaExpressController;
 use App\Http\Controllers\Payments\PaystackController;
 use Illuminate\Support\Facades\Log;
@@ -130,21 +131,12 @@ class SaleController extends Controller
         }
 
         $cart_items = $cart->getItems();
-        $cart_subtotal = (float)$cart->getSubtotal();
-
-        $phone_number = $validated_data['phone_number'];
-        $email = $validated_data['email'];
-        $full_name = $validated_data['full_name'];
 
         $delivery_method = $validated_data['delivery_method'];
         $shipping_cost = 0.0;
-
         $address = null;
-        $additional_information = $validated_data['additional_information'] ?? null;
         $location_name = null;
         $area_name = null;
-
-        $payment_method = $validated_data['payment_method'];
 
         if ($delivery_method === 'delivery') {
             $location = DeliveryLocation::findOrFail($validated_data['location']);
@@ -158,18 +150,104 @@ class SaleController extends Controller
             $address = 'Shop';
             $location_name = 'Shop';
             $area_name = 'Shop';
-            $shipping_cost = 0.0;
         }
 
         $total_amount = $cart->getTotal($shipping_cost);
         $order_number = 'ord_' . Str::upper(Str::random(6)) . '_' . now()->format('dmy');
         $user_id = Auth::check() ? Auth::user()->id : null;
 
-        if ($payment_method === 'kcb_mpesa') {
-            return $this->processKcbMpesaPayment($validated_data, $cart_items, $total_amount, $order_number, $user_id, $shipping_cost, $address, $location_name, $area_name);
-        } else {
-            return $this->processPayStackPayment($validated_data, $cart_items, $total_amount, $order_number, $user_id, $shipping_cost, $address, $location_name, $area_name);
+        // Changed: Now using only mpesa
+        // if ($payment_method === 'kcb_mpesa') {
+        //     return $this->processKcbMpesaPayment($validated_data, $cart_items, $total_amount, $order_number, $user_id, $shipping_cost, $address, $location_name, $area_name);
+        // } else {
+        //     return $this->processPayStackPayment($validated_data, $cart_items, $total_amount, $order_number, $user_id, $shipping_cost, $address, $location_name, $area_name);
+        // }
+
+        return $this->processMpesaPayment(
+            $validated_data,
+            $cart_items,
+            $total_amount,
+            $order_number,
+            $user_id,
+            $shipping_cost,
+            $address,
+            $location_name,
+            $area_name
+        );
+    }
+
+    /**
+     * Uses Daraja.
+     */
+    private function processMpesaPayment($validated_data, $cart_items, $total_amount, $order_number, $user_id, $shipping_cost, $address, $location_name, $area_name)
+    {
+        // Create the order FIRST so we have an order to tie the payment to,
+        // and so polling has something to check.
+        $order = $this->createOrder(
+            $validated_data,
+            $cart_items,
+            $total_amount,
+            $order_number,
+            $user_id,
+            $shipping_cost,
+            $address,
+            $location_name,
+            $area_name,
+            'mpesa'
+        );
+
+        // Initiate STK Push via Daraja
+        $daraja = app(DarajaSTKPushController::class);
+        $result = $daraja->initiatePayment(
+            $validated_data['phone_number'],
+            $total_amount,
+            $order_number
+        );
+
+        if (!$result['success']) {
+            // Keep order as payment_pending — customer can retry on the waiting page.
+            $order->update(['status' => 'payment_pending']);
+
+            session()->flash('notify', [
+                'message' => $result['message'],
+                'type' => 'error',
+            ]);
+
+            // Send them to the waiting page anyway so they can retry.
+            Session::put(['order_number' => $order->order_number, 'order_id' => $order->id]);
+            return redirect()->route('checkout.waiting');
         }
+
+        // Persist the payment record with Daraja identifiers
+        $raw = $result['raw'];
+
+        $order->payment()->create([
+            'payment_gateway'        => 'mpesa',
+            'merchant_request_id'    => $raw['MerchantRequestID'] ?? '',
+            'checkout_request_id'    => $raw['CheckoutRequestID'] ?? '',
+            'transaction_reference'  => $order_number,
+            'response_code'          => $raw['ResponseCode'] ?? '',
+            'response_description'   => $raw['ResponseDescription'] ?? '',
+            'customer_message'       => $raw['CustomerMessage'] ?? '',
+            'status'                 => 'pending',
+            'order_id'               => $order->id,
+        ]);
+
+        // Order stays payment_pending until callback
+        $order->update(['status' => 'payment_pending']);
+
+        Session::put(['order_number' => $order->order_number, 'order_id' => $order->id]);
+
+        // CHANGED: We no longer clear the cart here — we clear it only when
+        // the callback marks the order paid (or when user confirms on success page).
+        // Clearing now would lose the cart if payment fails and they retry.
+
+        session()->flash('notify', [
+            'message' => $result['message'],
+            'type' => 'success',
+        ]);
+
+        return redirect()->route('checkout.waiting');
     }
 
     private function processKcbMpesaPayment($validated_data, $cart_items, $total_amount, $order_number, $user_id, $shipping_cost, $address, $location_name, $area_name) 
@@ -236,6 +314,43 @@ class SaleController extends Controller
         return $paystackController->initializeTransaction($order, $validated_data['email'], $total_amount);
     }
 
+        /**
+     * The waiting/polling page. Shown after STK Push is initiated.
+     */
+    public function waiting()
+    {
+        $order_number = session('order_number');
+        $order = Sale::with(['payment', 'order_delivery', 'order_items'])
+            ->where('order_number', $order_number)
+            ->first();
+
+        if (!$order) {
+            session()->flash('notify', ['message' => "No pending order found.", 'type' => 'error']);
+            return redirect()->route('shop-page');
+        }
+
+        return view('pages.general.sales.waiting', compact('order_number', 'order'));
+    }
+
+    /**
+     * Polling endpoint — returns current order + payment status as JSON.
+     */
+    public function status($orderNumber)
+    {
+        $order = Sale::with('payment')
+            ->where('order_number', $orderNumber)
+            ->first();
+
+        if (!$order) {
+            return response()->json(['status' => 'not_found'], 404);
+        }
+
+        return response()->json([
+            'order_status'   => $order->status,
+            'payment_status' => optional($order->payment)->status,
+        ]);
+    }
+
     private function createOrder($validated_data, $cart_items, $total_amount, $order_number, $user_id, $shipping_cost, $address, $location_name, $area_name, $payment_method)
     {
         $order = Sale::create([
@@ -300,6 +415,11 @@ class SaleController extends Controller
         if (!$order) {
             session()->flash('notify', ['message' => "You currently have no successful order", 'type' => 'error']);
             return redirect()->route('shop-page');
+        }
+
+        // Clear cart now that order is confirmed paid.
+        if (optional($order->payment)->status === 'paid') {
+            Session::forget(['cart', 'cart_count']);
         }
 
         // META TRACKING PURCHASE EVENT
@@ -374,14 +494,16 @@ class SaleController extends Controller
 
         session()->forget('order_number');
 
-        if ($order->payment_method === 'kcb_mpesa') {
-            return view('pages.general.sales.success', compact('order_number', 'order'));
-        } else {
-            return view('pages.general.sales.success-paystack', compact('order_number', 'order'));
-        }
+        // if ($order->payment_method === 'kcb_mpesa') {
+        //     return view('pages.general.sales.success', compact('order_number', 'order'));
+        // } else {
+        //     return view('pages.general.sales.success-paystack', compact('order_number', 'order'));
+        // }
+
+        return view('pages.general.sales.success', compact('order_number', 'order'));
     }
 
-    public function requestSTKPush($order)
+    public function requestKCBSTKPush($order)
     {
         $order = Sale::where('order_number', $order)->firstOrFail();
         $payment = optional($order->payment);
@@ -413,6 +535,72 @@ class SaleController extends Controller
         }
 
         session()->flash('notify', ['message' => "Sorry. Cannot initiate payment at this time.", 'type' => 'error']);
+        return redirect()->back();
+    }
+
+        /**
+     * Now works for Daraja. Used for manual retry from admin
+     * and customer-initiated retry from the waiting page.
+     */
+    public function requestSTKPush($order)
+    {
+        if (!session()->has('order_number') || session('order_number') !== $order) {
+            abort(403, 'You cannot retry payment for this order.');
+        }
+
+        $order = Sale::where('order_number', $order)->firstOrFail();
+        $payment = optional($order->payment);
+
+        // Only allow retry when payment is pending or failed.
+        // For customer-facing retry, we rely on the route middleware/session
+        // to ensure this order belongs to the current session.
+        if ($payment && !in_array($payment->status, ['pending', 'failed'], true)) {
+            session()->flash('notify', ['message' => "Cannot initiate payment at this time.", 'type' => 'error']);
+            return redirect()->back();
+        }
+
+        $amount = (float) $order->total_amount;
+        $phone_number = $order->order_delivery->phone_number;
+
+        $daraja = app(DarajaSTKPushController::class);
+        $result = $daraja->initiatePayment($phone_number, $amount, $order->order_number);
+
+        if ($result['success']) {
+            $raw = $result['raw'];
+
+            // Update existing payment or create a new one
+            if ($payment) {
+                $payment->update([
+                    'merchant_request_id'    => $raw['MerchantRequestID'] ?? $payment->merchant_request_id,
+                    'checkout_request_id'    => $raw['CheckoutRequestID'] ?? $payment->checkout_request_id,
+                    'response_code'          => $raw['ResponseCode'] ?? '',
+                    'response_description'   => $raw['ResponseDescription'] ?? '',
+                    'customer_message'       => $raw['CustomerMessage'] ?? '',
+                    'status'                 => 'pending',
+                ]);
+            } else {
+                $order->payment()->create([
+                    'payment_gateway'        => 'mpesa',
+                    'merchant_request_id'    => $raw['MerchantRequestID'] ?? '',
+                    'checkout_request_id'    => $raw['CheckoutRequestID'] ?? '',
+                    'transaction_reference'  => $order->order_number,
+                    'response_code'          => $raw['ResponseCode'] ?? '',
+                    'response_description'   => $raw['ResponseDescription'] ?? '',
+                    'customer_message'       => $raw['CustomerMessage'] ?? '',
+                    'status'                 => 'pending',
+                    'order_id'               => $order->id,
+                ]);
+            }
+
+            $order->update(['status' => 'payment_pending']);
+
+            Session::put(['order_number' => $order->order_number, 'order_id' => $order->id]);
+
+            session()->flash('notify', ['message' => $result['message'], 'type' => 'success']);
+            return redirect()->route('checkout.waiting');
+        }
+
+        session()->flash('notify', ['message' => $result['message'], 'type' => 'error']);
         return redirect()->back();
     }
 }

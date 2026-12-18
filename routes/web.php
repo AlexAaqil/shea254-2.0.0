@@ -52,7 +52,10 @@ Route::get('contact', ContactPage::class)->name('contact-page');
 Route::get('cart', CartPage::class)->name('cart-page');
 Route::get('checkout', [SaleController::class, 'checkout'])->name('checkout-page');
 Route::post('checkout', [SaleController::class, 'store'])->name('checkout.store');
-Route::get('order-successful', [SaleController::class, 'success'])->name('checkout.success');
+Route::get('/checkout/waiting', [SaleController::class, 'waiting'])->name('checkout.waiting');
+Route::get('/checkout/success', [SaleController::class, 'success'])->name('checkout.success');
+// Customer can retry STK push — only for the order in their session
+Route::post('/checkout/{order}/retry-stk', [SaleController::class, 'requestSTKPush'])->name('checkout.retry-stk');
 Route::get('areas/fetch/{location}', [DeliveryAreaController::class, 'areasFetch'])->name('areas.fetch');
 Route::get('areas/shipping-cost/{area}', [DeliveryAreaController::class, 'areasShippingCost'])->name('areas.shipping-cost');
 Route::get('blog', UsersBlogsPage::class)->name('users-blogs-page');
