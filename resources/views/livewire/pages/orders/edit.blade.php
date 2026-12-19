@@ -54,7 +54,7 @@
                     </p>
                     <p>
                         <span>Order Date</span>
-                        <span>{{ $order->created_at->format('d M Y \a\t h:i A') }}</span>
+                        <span>{{ $order->created_at->copy()->tz('Africa/Nairobi')->format('d M Y \a\t h:i A') }}</span>
                     </p>
                 </div>
 
@@ -379,20 +379,24 @@
                                                 @php
                                                     $transaction_date = $payment_info['transaction_date'] ?? $payment_info['create_time'] ?? $payment_info['paid_at'] ?? null;
                                                     $formatted_date = 'N/A';
-                                                    
+
                                                     if (!empty($transaction_date)) {
                                                         try {
-                                                            // Handle M-Pesa format (YmdHis)
+                                                            // M-Pesa format: 14 digits, already in Africa/Nairobi (EAT).
                                                             if (is_string($transaction_date) && preg_match('/^\d{14}$/', $transaction_date)) {
-                                                                $formatted_date = \Carbon\Carbon::createFromFormat('YmdHis', $transaction_date)->format('d M Y \a\t h:i A');
+                                                                $formatted_date = \Carbon\Carbon::createFromFormat(
+                                                                    'YmdHis',
+                                                                    $transaction_date,
+                                                                    'Africa/Nairobi'
+                                                                )->format('d M Y \a\t h:i A');
                                                             }
-                                                            // Handle ISO format
+                                                            // ISO / other string formats — parse in Nairobi time
                                                             elseif (is_string($transaction_date)) {
-                                                                $formatted_date = \Carbon\Carbon::parse($transaction_date)->format('d M Y \a\t h:i A');
+                                                                $formatted_date = \Carbon\Carbon::parse($transaction_date, 'Africa/Nairobi')->format('d M Y \a\t h:i A');
                                                             }
-                                                            // Handle timestamp
+                                                            // Unix timestamp
                                                             elseif (is_numeric($transaction_date)) {
-                                                                $formatted_date = \Carbon\Carbon::createFromTimestamp($transaction_date)->format('d M Y \a\t h:i A');
+                                                                $formatted_date = \Carbon\Carbon::createFromTimestamp($transaction_date, 'Africa/Nairobi')->format('d M Y \a\t h:i A');
                                                             }
                                                         } catch (\Exception $e) {
                                                             $formatted_date = $transaction_date;
