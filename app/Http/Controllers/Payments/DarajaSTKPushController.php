@@ -26,7 +26,7 @@ class DarajaSTKPushController extends Controller
 
     public function __construct()
     {
-        $this->base_url        = env('MPESA_ENV', 'sandbox') === 'production'
+        $this->base_url        = env('MPESA_ENVIRONMENT', 'sandbox') === 'production'
             ? 'https://api.safaricom.co.ke'
             : 'https://sandbox.safaricom.co.ke';
         $this->consumer_key    = env('MPESA_CONSUMER_KEY');
