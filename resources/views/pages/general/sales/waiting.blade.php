@@ -53,12 +53,12 @@
                     .catch(() => { /* ignore transient errors, keep polling */ });
             }, 3000);
 
-            // Safety timeout — stop polling after 5 minutes
+            // Safety timeout — stop polling after 2 minutes
             setTimeout(function () {
                 clearInterval(pollInterval);
                 statusMessage.textContent = 'Payment confirmation timed out. Please contact support.';
                 retryBox.style.display = 'block';
-            }, 5 * 60 * 1000);
+            }, 2 * 60 * 1000);
         });
         </script>
     @endpush
