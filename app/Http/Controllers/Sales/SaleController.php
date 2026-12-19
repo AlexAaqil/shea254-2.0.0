@@ -181,6 +181,23 @@ class SaleController extends Controller
      */
     private function processMpesaPayment($validated_data, $cart_items, $total_amount, $order_number, $user_id, $shipping_cost, $address, $location_name, $area_name)
     {
+        // Validate stock before creating the order or sending STK Push.
+        foreach ($cart_items as $item) {
+            $product = \App\Models\Products\Product::find($item->product->id);
+
+            if (!$product || $product->stock_count < $item->quantity) {
+                $available = $product ? $product->stock_count : 0;
+
+                session()->flash('notify', [
+                    'message' => "Sorry, '{$item->product->title}' only has {$available} left in stock. Please update your cart.",
+                    'type' => 'error',
+                ]);
+
+                // Send them back to the cart to adjust quantities
+                return redirect()->route('cart-page');
+            }
+        }
+
         // Create the order FIRST so we have an order to tie the payment to,
         // and so polling has something to check.
         $order = $this->createOrder(

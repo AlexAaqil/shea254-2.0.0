@@ -249,6 +249,8 @@ class DarajaSTKPushController extends Controller
                     }
 
                     // Decrement stock
+                    // Payment has already succeeded — never roll back the transaction because of stock.
+                    // If stock is insufficient, log for manual fulfilment/refund and continue.
                     if ($order->order_items->isNotEmpty()) {
                         foreach ($order->order_items as $item) {
                             $updated = Product::where('id', $item->product_id)
@@ -263,13 +265,18 @@ class DarajaSTKPushController extends Controller
                                     'payment_id' => $payment->id,
                                 ]);
                             } else {
+                                // Payment already succeeded. Do NOT throw — that would roll back
+                                // the payment and leave the customer stuck on the waiting page.
                                 $this->inventory_logger->error('Stock deduction failed', [
                                     'product_id' => $item->product_id,
                                     'qty'        => $item->quantity,
                                     'order_id'   => $order->id,
                                     'payment_id' => $payment->id,
+                                    'note' => 'Payment succeeded. Manual fulfilment or refund required.',
                                 ]);
-                                throw new Exception("Insufficient stock for product ID: {$item->product_id}");
+
+                                // Force-decrement so stock reflects the sale (can go negative)
+                                Product::where('id', $item->product_id)->decrement('stock_count', $item->quantity);
                             }
                         }
                     }
