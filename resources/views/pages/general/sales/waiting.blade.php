@@ -13,19 +13,17 @@
                 <p id="status_message">Waiting for payment confirmation...</p>
             </div>
 
-            <div class="actions flex gap-8 align-center">
-                {{-- Shown only after a failure --}}
-                <div id="retry_box" style="display: none;">
-                    <p>Payment was not completed. You can try again below.</p>
-                    <form action="{{ route('checkout.retry-stk', $order_number) }}" method="post">
-                        @csrf
-                        <button type="submit" class="btn">Request STK Push Again</button>
-                    </form>
-                </div>
+            {{-- Shown only after a failure --}}
+            <div id="retry_box" style="display: none;">
+                <p>Payment was not completed. You can try again below.</p>
+                <form action="{{ route('checkout.retry-stk', $order_number) }}" method="post">
+                    @csrf
+                    <button type="submit" class="btn">Request STK Push Again</button>
+                </form>
+            </div>
 
-                <div class="continue_shopping_btn">
-                    <a href="{{ Route::has('shop-page') ? route('shop-page') : '#' }}" class="btn">Continue Shopping</a>
-                </div>
+            <div class="actions">
+                <a href="{{ Route::has('shop-page') ? route('shop-page') : '#' }}" class="btn">Continue Shopping</a>
             </div>
         </div>
     </div>
