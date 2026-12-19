@@ -109,7 +109,7 @@ class DarajaSTKPushController extends Controller
                 'BusinessShortCode' => $this->short_code,
                 'Password'          => $password,
                 'Timestamp'         => $timestamp,
-                'TransactionType'   => 'CustomerPayBillOnline', // switch to CustomerBuyGoodsOnline for Till
+                'TransactionType'   => 'CustomerBuyGoodsOnline', // sandbox: CustomerPayBillOnline, production: CustomerBuyGoodsOnline
                 'Amount'            => $amount_int,
                 'PartyA'            => $phone,
                 'PartyB'            => $this->short_code,
