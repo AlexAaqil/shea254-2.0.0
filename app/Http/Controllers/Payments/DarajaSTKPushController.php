@@ -19,29 +19,35 @@ class DarajaSTKPushController extends Controller
     protected $consumer_key;
     protected $consumer_secret;
     protected $short_code;
+    protected $mpesa_till;
     protected $pass_key;
     protected $callback_url;
+    protected $is_production;
     protected $logger;
     protected $inventory_logger;
 
     public function __construct()
     {
-        $this->base_url        = env('MPESA_ENVIRONMENT', 'sandbox') === 'production'
+        $this->is_production   = env('MPESA_ENVIRONMENT', 'sandbox') === 'production';
+        $this->base_url        = $this->is_production
             ? 'https://api.safaricom.co.ke'
             : 'https://sandbox.safaricom.co.ke';
         $this->consumer_key    = env('MPESA_CONSUMER_KEY');
         $this->consumer_secret = env('MPESA_CONSUMER_SECRET');
         $this->short_code      = env('MPESA_SHORTCODE');
+        $this->mpesa_till      = env('MPESA_TILL', $this->short_code);
         $this->pass_key        = env('MPESA_PASSKEY');
         $this->callback_url    = env('MPESA_CALLBACK_URL');
 
-        $this->logger           = Log::channel('daraja_mpesa');
+        $this->logger           = Log::channel('mpesa');
         $this->inventory_logger = Log::channel('inventory_management');
 
         $this->logger->info('DarajaSTKPushController initialized', [
             'base_url'     => $this->base_url,
             'callback_url' => $this->callback_url,
             'short_code'   => $this->short_code,
+            'mpesa_till'    => $this->mpesa_till,
+            'is_production' => $this->is_production,
         ]);
     }
 
@@ -109,10 +115,14 @@ class DarajaSTKPushController extends Controller
                 'BusinessShortCode' => $this->short_code,
                 'Password'          => $password,
                 'Timestamp'         => $timestamp,
-                'TransactionType'   => 'CustomerBuyGoodsOnline', // sandbox: CustomerPayBillOnline, production: CustomerBuyGoodsOnline
+                'TransactionType'   => $this->is_production
+                    ? 'CustomerBuyGoodsOnline'
+                    : 'CustomerPayBillOnline',
                 'Amount'            => $amount_int,
                 'PartyA'            => $phone,
-                'PartyB'            => $this->short_code,
+                'PartyB'            => $this->is_production
+                    ? $this->mpesa_till
+                    : $this->short_code,
                 'PhoneNumber'       => $phone,
                 'CallBackURL'       => $this->callback_url,
                 'AccountReference'  => $order_number,
