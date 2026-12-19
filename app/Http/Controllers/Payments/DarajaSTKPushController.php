@@ -316,6 +316,13 @@ class DarajaSTKPushController extends Controller
                 $payment->customer_message     = 'Payment failed: ' . $result_desc;
                 $payment->save();
 
+                // Update the order so the waiting page knows immediately
+                $order = Sale::find($payment->order_id);
+                if($order) {
+                    $order->status = 'failed';
+                    $order->save();
+                }
+
                 $this->logger->info('Payment Failed: ' . json_encode([
                     'checkout_request_id' => $checkout_request,
                     'result_code'         => $result_code,

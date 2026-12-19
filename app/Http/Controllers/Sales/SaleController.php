@@ -347,6 +347,7 @@ class SaleController extends Controller
         return response()->json([
             'order_status'   => $order->status,
             'payment_status' => optional($order->payment)->status,
+            'message' => optional($order->payment)->customer_message,
         ]);
     }
 

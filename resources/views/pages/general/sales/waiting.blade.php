@@ -46,7 +46,7 @@
                             window.location.href = "{{ route('checkout.success') }}";
                         } else if (data.order_status === 'failed') {
                             clearInterval(pollInterval);
-                            statusMessage.textContent = 'Payment failed.';
+                            statusMessage.textContent = data.message || 'Payment failed.';
                             retryBox.style.display = 'block';
                         }
                     })
