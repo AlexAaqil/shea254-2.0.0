@@ -382,21 +382,33 @@
 
                                                     if (!empty($transaction_date)) {
                                                         try {
-                                                            // M-Pesa format: 14 digits, already in Africa/Nairobi (EAT).
-                                                            if (is_string($transaction_date) && preg_match('/^\d{14}$/', $transaction_date)) {
+                                                            $raw = (string) $transaction_date; // <-- force string so regex works on ints
+
+                                                            // 14 digits → YmdHis (Africa/Nairobi local time)
+                                                            if (preg_match('/^\d{14}$/', $raw)) {
                                                                 $formatted_date = \Carbon\Carbon::createFromFormat(
                                                                     'YmdHis',
-                                                                    $transaction_date,
+                                                                    $raw,
                                                                     'Africa/Nairobi'
                                                                 )->format('d M Y \a\t h:i A');
                                                             }
-                                                            // ISO / other string formats — parse in Nairobi time
-                                                            elseif (is_string($transaction_date)) {
-                                                                $formatted_date = \Carbon\Carbon::parse($transaction_date, 'Africa/Nairobi')->format('d M Y \a\t h:i A');
+                                                            // 12 digits → ymdHis
+                                                            elseif (preg_match('/^\d{12}$/', $raw)) {
+                                                                $formatted_date = \Carbon\Carbon::createFromFormat(
+                                                                    'ymdHis',
+                                                                    $raw,
+                                                                    'Africa/Nairobi'
+                                                                )->format('d M Y \a\t h:i A');
                                                             }
-                                                            // Unix timestamp
-                                                            elseif (is_numeric($transaction_date)) {
-                                                                $formatted_date = \Carbon\Carbon::createFromTimestamp($transaction_date, 'Africa/Nairobi')->format('d M Y \a\t h:i A');
+                                                            // Unix timestamp (small numbers only — anything > 10 digits is not a timestamp)
+                                                            elseif (is_numeric($raw) && strlen($raw) <= 10) {
+                                                                $formatted_date = \Carbon\Carbon::createFromTimestamp((int) $raw, 'Africa/Nairobi')
+                                                                    ->format('d M Y \a\t h:i A');
+                                                            }
+                                                            // Fallback: let Carbon parse any remaining string in Nairobi time
+                                                            else {
+                                                                $formatted_date = \Carbon\Carbon::parse($raw, 'Africa/Nairobi')
+                                                                    ->format('d M Y \a\t h:i A');
                                                             }
                                                         } catch (\Exception $e) {
                                                             $formatted_date = $transaction_date;
