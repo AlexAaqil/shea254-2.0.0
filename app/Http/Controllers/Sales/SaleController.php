@@ -196,57 +196,56 @@ class SaleController extends Controller
             'mpesa'
         );
 
-        // Initiate STK Push via Daraja
+        // Initiate STK Push via Daraja — returns KCB-shaped object:
+        // ->response->ResponseCode, ->response->CustomerMessage,
+        // ->response->MerchantRequestID, ->response->CheckoutRequestID,
+        // ->response->ResponseDescription, ->header->statusCode
         $daraja = app(DarajaSTKPushController::class);
-        $result = $daraja->initiatePayment(
+        $response = $daraja->initiatePayment(
             $validated_data['phone_number'],
             $total_amount,
             $order_number
         );
 
-        if (!$result['success']) {
-            // Keep order as payment_pending — customer can retry on the waiting page.
-            $order->update(['status' => 'payment_pending']);
-
-            session()->flash('notify', [
-                'message' => $result['message'],
-                'type' => 'error',
+        if (isset($response->response->ResponseCode) && $response->response->ResponseCode === '0') {
+            // Persist the payment record with Daraja identifiers
+            $order->payment()->create([
+                'payment_gateway'        => 'mpesa',
+                'merchant_request_id'    => $response->response->MerchantRequestID ?? '',
+                'checkout_request_id'    => $response->response->CheckoutRequestID ?? '',
+                'transaction_reference'  => $order_number,
+                'response_code'          => $response->response->ResponseCode ?? '',
+                'response_description'   => $response->response->ResponseDescription ?? '',
+                'customer_message'       => $response->response->CustomerMessage ?? '',
+                'status'                 => 'pending',
+                'order_id'               => $order->id,
             ]);
 
-            // Send them to the waiting page anyway so they can retry.
+            // Order stays payment_pending until callback
+            $order->update(['status' => 'payment_pending']);
+
             Session::put(['order_number' => $order->order_number, 'order_id' => $order->id]);
+
+            // We no longer clear the cart here — we clear it only when
+            // the callback marks the order paid (or when user confirms on success page).
+
+            session()->flash('notify', [
+                'message' => "{$response->response->CustomerMessage}. Please complete the payment on your phone for {$order->order_number}.",
+                'type' => 'success',
+            ]);
+
             return redirect()->route('checkout.waiting');
         }
 
-        // Persist the payment record with Daraja identifiers
-        $raw = $result['raw'];
-
-        $order->payment()->create([
-            'payment_gateway'        => 'mpesa',
-            'merchant_request_id'    => $raw['MerchantRequestID'] ?? '',
-            'checkout_request_id'    => $raw['CheckoutRequestID'] ?? '',
-            'transaction_reference'  => $order_number,
-            'response_code'          => $raw['ResponseCode'] ?? '',
-            'response_description'   => $raw['ResponseDescription'] ?? '',
-            'customer_message'       => $raw['CustomerMessage'] ?? '',
-            'status'                 => 'pending',
-            'order_id'               => $order->id,
-        ]);
-
-        // Order stays payment_pending until callback
+        // Failed to initiate — keep order as payment_pending, send to waiting page to retry
         $order->update(['status' => 'payment_pending']);
 
-        Session::put(['order_number' => $order->order_number, 'order_id' => $order->id]);
-
-        // CHANGED: We no longer clear the cart here — we clear it only when
-        // the callback marks the order paid (or when user confirms on success page).
-        // Clearing now would lose the cart if payment fails and they retry.
-
         session()->flash('notify', [
-            'message' => $result['message'],
-            'type' => 'success',
+            'message' => "{$response->response->CustomerMessage}. Payment initiation failed. Please try again.",
+            'type' => 'error',
         ]);
 
+        Session::put(['order_number' => $order->order_number, 'order_id' => $order->id]);
         return redirect()->route('checkout.waiting');
     }
 
@@ -538,7 +537,7 @@ class SaleController extends Controller
         return redirect()->back();
     }
 
-        /**
+    /**
      * Now works for Daraja. Used for manual retry from admin
      * and customer-initiated retry from the waiting page.
      */
@@ -552,8 +551,6 @@ class SaleController extends Controller
         $payment = optional($order->payment);
 
         // Only allow retry when payment is pending or failed.
-        // For customer-facing retry, we rely on the route middleware/session
-        // to ensure this order belongs to the current session.
         if ($payment && !in_array($payment->status, ['pending', 'failed'], true)) {
             session()->flash('notify', ['message' => "Cannot initiate payment at this time.", 'type' => 'error']);
             return redirect()->back();
@@ -563,30 +560,28 @@ class SaleController extends Controller
         $phone_number = $order->order_delivery->phone_number;
 
         $daraja = app(DarajaSTKPushController::class);
-        $result = $daraja->initiatePayment($phone_number, $amount, $order->order_number);
+        $response = $daraja->initiatePayment($phone_number, $amount, $order->order_number);
 
-        if ($result['success']) {
-            $raw = $result['raw'];
-
+        if (isset($response->response->ResponseCode) && $response->response->ResponseCode === '0') {
             // Update existing payment or create a new one
             if ($payment) {
                 $payment->update([
-                    'merchant_request_id'    => $raw['MerchantRequestID'] ?? $payment->merchant_request_id,
-                    'checkout_request_id'    => $raw['CheckoutRequestID'] ?? $payment->checkout_request_id,
-                    'response_code'          => $raw['ResponseCode'] ?? '',
-                    'response_description'   => $raw['ResponseDescription'] ?? '',
-                    'customer_message'       => $raw['CustomerMessage'] ?? '',
+                    'merchant_request_id'    => $response->response->MerchantRequestID ?? $payment->merchant_request_id,
+                    'checkout_request_id'    => $response->response->CheckoutRequestID ?? $payment->checkout_request_id,
+                    'response_code'          => $response->response->ResponseCode ?? '',
+                    'response_description'   => $response->response->ResponseDescription ?? '',
+                    'customer_message'       => $response->response->CustomerMessage ?? '',
                     'status'                 => 'pending',
                 ]);
             } else {
                 $order->payment()->create([
                     'payment_gateway'        => 'mpesa',
-                    'merchant_request_id'    => $raw['MerchantRequestID'] ?? '',
-                    'checkout_request_id'    => $raw['CheckoutRequestID'] ?? '',
+                    'merchant_request_id'    => $response->response->MerchantRequestID ?? '',
+                    'checkout_request_id'    => $response->response->CheckoutRequestID ?? '',
                     'transaction_reference'  => $order->order_number,
-                    'response_code'          => $raw['ResponseCode'] ?? '',
-                    'response_description'   => $raw['ResponseDescription'] ?? '',
-                    'customer_message'       => $raw['CustomerMessage'] ?? '',
+                    'response_code'          => $response->response->ResponseCode ?? '',
+                    'response_description'   => $response->response->ResponseDescription ?? '',
+                    'customer_message'       => $response->response->CustomerMessage ?? '',
                     'status'                 => 'pending',
                     'order_id'               => $order->id,
                 ]);
@@ -596,11 +591,11 @@ class SaleController extends Controller
 
             Session::put(['order_number' => $order->order_number, 'order_id' => $order->id]);
 
-            session()->flash('notify', ['message' => $result['message'], 'type' => 'success']);
+            session()->flash('notify', ['message' => $response->response->CustomerMessage, 'type' => 'success']);
             return redirect()->route('checkout.waiting');
         }
 
-        session()->flash('notify', ['message' => $result['message'], 'type' => 'error']);
+        session()->flash('notify', ['message' => $response->response->CustomerMessage, 'type' => 'error']);
         return redirect()->back();
     }
 }

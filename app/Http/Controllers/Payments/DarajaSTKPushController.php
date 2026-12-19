@@ -3,50 +3,71 @@
 namespace App\Http\Controllers\Payments;
 
 use App\Http\Controllers\Controller;
+use App\Models\Payments\Payment;
 use App\Models\Sales\Sale;
+use App\Models\Products\Product;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\DB;
 use Carbon\Carbon;
+use Exception;
 
 class DarajaSTKPushController extends Controller
 {
-    /**
-     * Daraja base URL depending on MPESA_ENV.
-     */
-    protected function baseUrl(): string
+    protected $base_url;
+    protected $consumer_key;
+    protected $consumer_secret;
+    protected $short_code;
+    protected $pass_key;
+    protected $callback_url;
+    protected $logger;
+    protected $inventory_logger;
+
+    public function __construct()
     {
-        return env('MPESA_ENV', 'sandbox') === 'production'
+        $this->base_url        = env('MPESA_ENV', 'sandbox') === 'production'
             ? 'https://api.safaricom.co.ke'
             : 'https://sandbox.safaricom.co.ke';
+        $this->consumer_key    = env('MPESA_CONSUMER_KEY');
+        $this->consumer_secret = env('MPESA_CONSUMER_SECRET');
+        $this->short_code      = env('MPESA_SHORTCODE');
+        $this->pass_key        = env('MPESA_PASSKEY');
+        $this->callback_url    = env('MPESA_CALLBACK_URL');
+
+        $this->logger           = Log::channel('daraja_mpesa');
+        $this->inventory_logger = Log::channel('inventory_management');
+
+        $this->logger->info('DarajaSTKPushController initialized', [
+            'base_url'     => $this->base_url,
+            'callback_url' => $this->callback_url,
+            'short_code'   => $this->short_code,
+        ]);
     }
 
     /**
      * Get OAuth access token from Daraja.
      */
-    protected function getAccessToken(): string
+    public function getAuthorizationToken()
     {
-        $response = Http::withBasicAuth(
-            env('MPESA_CONSUMER_KEY'),
-            env('MPESA_CONSUMER_SECRET')
-        )->get($this->baseUrl() . '/oauth/v1/generate?grant_type=client_credentials');
+        try {
+            $response = Http::withBasicAuth($this->consumer_key, $this->consumer_secret)
+                ->get("{$this->base_url}/oauth/v1/generate?grant_type=client_credentials");
 
-        if (!$response->successful()) {
-            Log::error('Daraja OAuth failed: ' . $response->body());
-            throw new \Exception('Failed to get Daraja access token');
+            $this->logger->info('Authorization Token Response: ', [
+                'status' => $response->status(),
+                'body'   => $response->body(),
+            ]);
+
+            if ($response->successful()) {
+                return $response->json('access_token');
+            }
+
+            throw new Exception('Failed to get Authorization Token');
+        } catch (Exception $e) {
+            $this->logger->critical('Authorization Token Request Failed: ', ['message' => $e->getMessage()]);
+            throw $e;
         }
-
-        return $response->json('access_token');
-    }
-
-    /**
-     * Build the STK Push password = Base64(Shortcode + Passkey + Timestamp).
-     */
-    protected function buildPassword(string $timestamp): string
-    {
-        return base64_encode(
-            env('MPESA_SHORTCODE') . env('MPESA_PASSKEY') . $timestamp
-        );
     }
 
     /**
@@ -66,127 +87,238 @@ class DarajaSTKPushController extends Controller
     }
 
     /**
-     * Initiate STK Push for an order.
-     *
-     * @return array [success(bool), message(string), raw(array|null)]
+     * Initiate STK Push.
+     * Returns the same shaped object as the KCB controller so SaleController
+     * can read ->response->ResponseCode / ->response->CustomerMessage, etc.
      */
-    public function initiatePayment(string $phone, float $amount, string $orderNumber): array
+    public function initiatePayment($phone_number, $amount, $order_number)
     {
         try {
-            $token = $this->getAccessToken();
-
-            $timestamp = Carbon::now()->format('YmdHis');
-            $password  = $this->buildPassword($timestamp);
-
-            // Daraja requires an integer amount
-            $amountInt = (int) round($amount);
-
-            $payload = [
-                'BusinessShortCode' => env('MPESA_SHORTCODE'),
-                'Password'          => $password,
-                'Timestamp'         => $timestamp,
-                'TransactionType'   => 'CustomerPayBillOnline', // TODO: Change to CustomerBuyGoodsOnline for Till number flow
-                'Amount'            => $amountInt,
-                'PartyA'            => $this->normalizePhone($phone),
-                'PartyB'            => env('MPESA_SHORTCODE'),
-                'PhoneNumber'       => $this->normalizePhone($phone),
-                'CallBackURL'       => env('MPESA_CALLBACK_URL'),
-                'AccountReference'  => $orderNumber,
-                'TransactionDesc'   => 'Order ' . $orderNumber,
-            ];
-
-            $response = Http::withToken($token)
-                ->post($this->baseUrl() . '/mpesa/stkpush/v1/processrequest', $payload);
-
-            $data = $response->json();
-
-            Log::info('Daraja STK Push response for ' . $orderNumber, ['response' => $data]);
-
-            if ($response->successful() && isset($data['ResponseCode']) && $data['ResponseCode'] === '0') {
-                return [
-                    'success' => true,
-                    'message' => $data['CustomerMessage'] ?? 'STK Push sent. Enter PIN on your phone.',
-                    'raw'     => $data,
-                ];
+            $access_token = $this->getAuthorizationToken();
+            if (!$access_token) {
+                throw new Exception('Failed to get Authorization Token');
             }
 
-            return [
-                'success' => false,
-                'message' => $data['errorMessage']
-                    ?? $data['CustomerMessage']
-                    ?? 'Failed to initiate STK Push.',
-                'raw' => $data,
+            $timestamp = Carbon::now()->format('YmdHis');
+            $password  = base64_encode($this->short_code . $this->pass_key . $timestamp);
+
+            $phone = $this->normalizePhone($phone_number);
+            $amount_int = (int) round($amount);
+
+            $payload = [
+                'BusinessShortCode' => $this->short_code,
+                'Password'          => $password,
+                'Timestamp'         => $timestamp,
+                'TransactionType'   => 'CustomerPayBillOnline', // switch to CustomerBuyGoodsOnline for Till
+                'Amount'            => $amount_int,
+                'PartyA'            => $phone,
+                'PartyB'            => $this->short_code,
+                'PhoneNumber'       => $phone,
+                'CallBackURL'       => $this->callback_url,
+                'AccountReference'  => $order_number,
+                'TransactionDesc'   => 'Order ' . $order_number,
             ];
-        } catch (\Throwable $e) {
-            Log::error('Daraja STK Push exception: ' . $e->getMessage());
-            return [
-                'success' => false,
-                'message' => 'Payment service unavailable. Please try again.',
-                'raw' => null,
+
+            $this->logger->info('STK Push Request Payload: ', [
+                'url'     => "{$this->base_url}/mpesa/stkpush/v1/processrequest",
+                'payload' => $payload,
+            ]);
+
+            $response = Http::withToken($access_token)
+                ->acceptJson()
+                ->post("{$this->base_url}/mpesa/stkpush/v1/processrequest", $payload);
+
+            $this->logger->info('Raw STK Push Response: ', [
+                'status' => $response->status(),
+                'body'   => $response->body(),
+            ]);
+
+            $response_data = $response->json();
+
+            $formatted_response = [
+                'response' => [
+                    'MerchantRequestID'   => $response_data['MerchantRequestID'] ?? null,
+                    'ResponseCode'        => $response_data['ResponseCode'] ?? '1',
+                    'CustomerMessage'     => $response_data['CustomerMessage'] ?? 'Processing failed',
+                    'CheckoutRequestID'   => $response_data['CheckoutRequestID'] ?? false,
+                    'ResponseDescription' => $response_data['ResponseDescription']
+                        ?? $response_data['errorMessage']
+                        ?? 'System error occurred',
+                ],
+                'header' => [
+                    'statusDescription' => $response_data['ResponseDescription']
+                        ?? $response_data['errorMessage']
+                        ?? 'System error occurred',
+                    'statusCode' => $response_data['ResponseCode'] ?? '1',
+                ],
+            ];
+
+            $this->logger->info('Formatted Response: ', ['response' => $formatted_response]);
+
+            return json_decode(json_encode($formatted_response));
+        } catch (Exception $e) {
+            $this->logger->error('STK Push Error: ', [
+                'message' => $e->getMessage(),
+                'trace'   => $e->getTraceAsString(),
+            ]);
+
+            return (object) [
+                'header' => (object) [
+                    'statusCode'        => '1',
+                    'statusDescription' => $e->getMessage(),
+                ],
+                'response' => (object) [
+                    'ResponseCode'        => '1',
+                    'ResponseDescription' => 'System error occurred',
+                    'CustomerMessage'     => 'Sorry we could not process your payment. Please try again',
+                ],
             ];
         }
     }
 
     /**
-     * Handle Daraja callback.
+     * Handle Daraja STK callback.
+     * Mirrors KCBMpesaExpressController::handleCallback().
      */
     public function callback(Request $request)
     {
-        Log::info('Daraja callback received', ['body' => $request->all()]);
+        try {
+            $data = json_decode($request->getContent(), true);
 
-        $callback = $request->input('Body.stkCallback');
-
-        if (!$callback) {
-            Log::warning('Daraja callback missing stkCallback');
-            return response()->json(['ResultCode' => 0, 'ResultDesc' => 'Accepted']);
-        }
-
-        $checkoutRequestId = $callback['CheckoutRequestID'] ?? null;
-        $resultCode        = (int) ($callback['ResultCode'] ?? 1);
-        $resultDesc        = $callback['ResultDesc'] ?? 'Unknown';
-
-        if (!$checkoutRequestId) {
-            return response()->json(['ResultCode' => 0, 'ResultDesc' => 'Accepted']);
-        }
-
-        $payment = \App\Models\Payments\Payment::where('checkout_request_id', $checkoutRequestId)->first();
-
-        if (!$payment) {
-            Log::warning('Daraja callback: payment not found for ' . $checkoutRequestId);
-            return response()->json(['ResultCode' => 0, 'ResultDesc' => 'Accepted']);
-        }
-
-        $order = $payment->order;
-
-        // Extract receipt number if successful
-        $receiptNumber = null;
-        if ($resultCode === 0) {
-            foreach (($callback['CallbackMetadata']['Item'] ?? []) as $item) {
-                if (($item['Name'] ?? null) === 'MpesaReceiptNumber') {
-                    $receiptNumber = $item['Value'] ?? null;
-                }
+            if (empty($data) || !isset($data['Body']['stkCallback'])) {
+                throw new Exception('Invalid callback data structure');
             }
-        }
 
-        $payment->update([
-            'status'               => $resultCode === 0 ? 'paid' : 'failed',
-            'response_code'        => (string) $resultCode,
-            'response_description' => $resultDesc,
-            'customer_message'     => $resultDesc,
-        ]);
+            $callback          = $data['Body']['stkCallback'];
+            $checkout_request  = $callback['CheckoutRequestID'] ?? null;
+            $result_code       = $callback['ResultCode'] ?? null;
+            $result_desc       = $callback['ResultDesc'] ?? null;
 
-        if ($order) {
-            $order->update([
-                'status' => $resultCode === 0 ? 'paid' : 'failed',
-            ]);
+            $this->logger->info('Callback Received: ' . json_encode([
+                'checkout_request_id' => $checkout_request,
+                'result_code'         => $result_code,
+                'result_desc'         => $result_desc,
+            ]));
 
-            if ($resultCode === 0 && $receiptNumber) {
-                $order->update([
-                    'amount_paid' => $order->total_amount,
+            if (!$checkout_request) {
+                throw new Exception('Missing CheckoutRequestID');
+            }
+
+            $payment = Payment::where('checkout_request_id', $checkout_request)->first();
+
+            if (!$payment) {
+                throw new Exception("Payment not found for CheckoutRequestID: {$checkout_request}");
+            }
+
+            // Prevent duplicate processing
+            if ($payment->status === 'paid') {
+                $this->logger->warning('Payment already processed', [
+                    'checkout_request_id' => $checkout_request,
+                    'current_status'      => $payment->status,
                 ]);
+                return response()->json(['status' => 'success'], 200);
             }
-        }
 
-        return response()->json(['ResultCode' => 0, 'ResultDesc' => 'Accepted']);
+            if ((int) $result_code === 0) {
+                // Success — clear checkout session data
+                session()->forget('checkout_form_data');
+                session()->forget('checkout_selected_location');
+                session()->forget('checkout_selected_area');
+
+                $metadata = collect($callback['CallbackMetadata']['Item'] ?? [])
+                    ->mapWithKeys(fn($item) => isset($item['Value'])
+                        ? [$item['Name'] => $item['Value']]
+                        : [$item['Name'] => null]
+                    )->toArray();
+
+                DB::transaction(function () use ($payment, $metadata, $result_code) {
+                    $order = Sale::with('order_items')->find($payment->order_id);
+
+                    if (!$order) {
+                        throw new Exception("Sale order not found for ID: {$payment->order_id}");
+                    }
+
+                    // Decrement stock
+                    if ($order->order_items->isNotEmpty()) {
+                        foreach ($order->order_items as $item) {
+                            $updated = Product::where('id', $item->product_id)
+                                ->where('stock_count', '>=', $item->quantity)
+                                ->decrement('stock_count', $item->quantity);
+
+                            if ($updated) {
+                                $this->inventory_logger->info('Stock decremented', [
+                                    'product_id' => $item->product_id,
+                                    'qty'        => $item->quantity,
+                                    'order_id'   => $order->id,
+                                    'payment_id' => $payment->id,
+                                ]);
+                            } else {
+                                $this->inventory_logger->error('Stock deduction failed', [
+                                    'product_id' => $item->product_id,
+                                    'qty'        => $item->quantity,
+                                    'order_id'   => $order->id,
+                                    'payment_id' => $payment->id,
+                                ]);
+                                throw new Exception("Insufficient stock for product ID: {$item->product_id}");
+                            }
+                        }
+                    }
+
+                    // Update Sale
+                    $order->amount_paid    = $metadata['Amount'] ?? $order->total_amount;
+                    $order->payment_method = 'mpesa';
+                    $order->status         = 'paid';
+                    $order->save();
+
+                    $this->logger->info('Sale Updated: ' . json_encode([
+                        'order_id'       => $order->id,
+                        'amount_paid'    => $order->amount_paid,
+                        'payment_method' => $order->payment_method,
+                        'status'         => $order->status,
+                    ]));
+
+                    // Update Payment — JSON in response_description, plain text in customer_message
+                    $payment->transaction_reference = $metadata['MpesaReceiptNumber'] ?? $payment->transaction_reference;
+                    $payment->response_description = json_encode([
+                        'amount'           => $metadata['Amount'] ?? null,
+                        'mpesa_receipt'    => $metadata['MpesaReceiptNumber'] ?? null,
+                        'transaction_date' => $metadata['TransactionDate'] ?? null,
+                        'phone_number'     => $metadata['PhoneNumber'] ?? null,
+                    ]);
+                    $payment->status           = 'paid';
+                    $payment->response_code    = $result_code;
+                    $payment->customer_message = 'Payment completed successfully';
+                    $payment->save();
+
+                    $this->logger->info('Payment Updated: ' . json_encode([
+                        'order_id'        => $payment->order_id,
+                        'status'          => $payment->status,
+                        'transaction_ref' => $payment->transaction_reference,
+                        'response_code'   => $payment->response_code,
+                        'customer_message'=> $payment->customer_message,
+                    ]));
+                });
+            } else {
+                // Failure
+                $payment->status               = 'failed';
+                $payment->response_code        = $result_code;
+                $payment->response_description = $result_desc;
+                $payment->customer_message     = 'Payment failed: ' . $result_desc;
+                $payment->save();
+
+                $this->logger->info('Payment Failed: ' . json_encode([
+                    'checkout_request_id' => $checkout_request,
+                    'result_code'         => $result_code,
+                    'result_desc'         => $result_desc,
+                ]));
+            }
+
+            return response()->json(['status' => 'success'], 200);
+        } catch (Exception $e) {
+            $this->logger->error('Callback Processing Failed: ' . $e->getMessage(), [
+                'trace' => $e->getTraceAsString(),
+            ]);
+            return response()->json(['status' => 'error', 'message' => $e->getMessage()], 500);
+        }
     }
 }

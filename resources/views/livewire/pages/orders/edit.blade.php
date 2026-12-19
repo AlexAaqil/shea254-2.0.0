@@ -127,7 +127,7 @@
                                 @php
                                     $failure_reason = null;
 
-                                    if ($payment_gateway === 'kcb_mpesa') {
+                                    if (in_array($payment_gateway, ['kcb_mpesa', 'mpesa'])) {
                                         $failure_reason = $payment_info['customer_message'] ?? 
                                                         $payment_info['response_description'] ?? 
                                                         'M-PESA payment failed';
@@ -172,7 +172,7 @@
                                 <div class="payment_details_grid mt-4 grid grid-cols-1 md:grid-cols-2 gap-4 p-4 bg-gray-50 rounded-lg">
                                     
                                     {{-- M-PESA Specific Fields --}}
-                                    @if($payment_gateway === 'kcb_mpesa')
+                                    @if(in_array($payment_gateway, ['kcb_mpesa', 'mpesa']))
                                         @if(isset($payment_info['mpesa_receipt']))
                                             <div class="detail-item">
                                                 <span class="font-semibold text-gray-600">M-Pesa Receipt:</span>
@@ -423,7 +423,7 @@
 
                         @if(in_array($payment_status, ['failed', 'pending']))
                             {{-- Only show STK Push for M-PESA --}}
-                            @if ($payment_gateway === 'kcb_mpesa')
+                            @if(in_array($payment_gateway, ['kcb_mpesa', 'mpesa']))
                                 <form action="{{ Route::has('orders.request_stkpush') ? route('orders.request_stkpush', $order->order_number) : '#' }}" method="post" class="mt-4">
                                     @csrf
                                     <button type="submit" class="btn btn-primary">Request STK Push</button>

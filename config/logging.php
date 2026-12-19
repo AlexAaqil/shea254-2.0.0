@@ -133,6 +133,12 @@ return [
             'level' => 'debug',
         ],
 
+        'mpesa' => [
+            'driver' => 'single',
+            'path' => storage_path('logs/mpesa.log'),
+            'level' => 'debug',
+        ],
+
         'inventory_management' => [
             'driver' => 'single',
             'path' => storage_path('logs/inventory-management.log'),
