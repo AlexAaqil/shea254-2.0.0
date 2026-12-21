@@ -32,23 +32,23 @@
                 </div>
 
                 <div class="category">
-                    <a href="{{ Route::has('products-categorized-page') ? route('products-categorized-page', 'scrub') : '#' }}" wire:navigate>Scrubs</a>
+                    <a href="{{ Route::has('products-categorized-page') ? route('products-categorized-page', 'scrubs') : '#' }}" wire:navigate>Scrubs</a>
                 </div>
             </div>
 
             <div class="categories_group">
                 <div class="category">
-                    <a href="{{ Route::has('products-categorized-page') ? route('products-categorized-page', 'essential-oil') : '#' }}" wire:navigate>Essential Oils</a>
+                    <a href="{{ Route::has('products-categorized-page') ? route('products-categorized-page', 'essential-oils') : '#' }}" wire:navigate>Essential Oils</a>
                 </div>
 
                 <div class="category">
-                    <a href="{{ Route::has('products-categorized-page') ? route('products-categorized-page', 'carrier-oil') : '#' }}" wire:navigate>Carrier Oils</a>
+                    <a href="{{ Route::has('products-categorized-page') ? route('products-categorized-page', 'carrier-oils') : '#' }}" wire:navigate>Carrier Oils</a>
                 </div>
             </div>
 
             <div class="categories_group">
                 <div class="category">
-                    <a href="{{ Route::has('products-categorized-page') ? route('products-categorized-page', 'toners-and-serums') : '#' }}" wire:navigate>Toners & Serums</a>
+                    <a href="{{ Route::has('products-categorized-page') ? route('products-categorized-page', 'toners-serums') : '#' }}" wire:navigate>Toners & Serums</a>
                 </div>
 
                 <div class="category">
