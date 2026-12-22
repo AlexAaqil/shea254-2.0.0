@@ -33,7 +33,7 @@ class CheckoutRequest extends FormRequest
             
             'additional_information' => ['nullable', 'string', 'max:255'],
 
-            'payment_method' => ['required', Rule::in(['kcb_mpesa', 'paystack', 'mpesa'])],
+            'payment_method' => ['required', Rule::in(['paypal', 'paystack', 'mpesa'])], // removed kcb_mpesa
         ];
 
         if ($this->input('payment_method') === 'mpesa' || $this->input('payment_method') === 'kcb_mpesa') {
@@ -85,33 +85,24 @@ class CheckoutRequest extends FormRequest
 
         // Handle phone number formatting based on payment method
         if ($this->has('phone_number') && $this->has('payment_method')) {
-            $phoneNumber = $this->input('phone_number');
+            $phoneNumber = preg_replace('/\s+/', '', $this->input('phone_number'));
             $paymentMethod = $this->input('payment_method');
             
-            // Remove all whitespace
-            $phoneNumber = preg_replace('/\s+/', '', $phoneNumber);
-            
             if ($paymentMethod === 'kcb_mpesa' || $paymentMethod === 'mpesa') {
-                // For M-Pesa: Convert common Kenyan formats to the required 254 format
-                
-                // Remove any non-numeric characters
+                // Normalize to 254XXXXXXXXX
                 $cleaned = preg_replace('/[^0-9]/', '', $phoneNumber);
                 
                 // If it starts with 0 (e.g., 0712345678 -> 254712345678)
                 if (strlen($cleaned) === 10 && substr($cleaned, 0, 1) === '0') {
                     $cleaned = '254' . substr($cleaned, 1);
-                }
-                
-                // If it starts with 7 or 1 without country code (e.g., 712345678 -> 254712345678)
-                if (strlen($cleaned) === 9 && (substr($cleaned, 0, 1) === '7' || substr($cleaned, 0, 1) === '1')) {
+                } elseif (strlen($cleaned) === 9 && (str_starts_with($cleaned, '7') || str_starts_with($cleaned, '1'))) {
                     $cleaned = '254' . $cleaned;
                 }
                 
                 $input['phone_number'] = $cleaned;
             } else {
-                // For Paystack: Ensure it has a + if it looks like an international number without one
-                if (substr($phoneNumber, 0, 1) !== '+' && preg_match('/^\d{10,}$/', $phoneNumber)) {
-                    // If it's all digits and longer than 10, it's probably international without +
+                // For Paystack / PayPal: Ensure leading + for international numbers
+                if (!str_starts_with($phoneNumber, '+') && preg_match('/^\d{10,}$/', $phoneNumber)) {
                     $input['phone_number'] = '+' . $phoneNumber;
                 } else {
                     $input['phone_number'] = $phoneNumber;

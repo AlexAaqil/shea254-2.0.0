@@ -38,7 +38,7 @@ class PayPalController extends Controller
         $this->inventory_logger = Log::channel('inventory_management');
 
         $this->exchange_service = $exchange_service;
-
+m
         $this->logger->info('PayPalController initialized', [
             'mode' => $this->mode,
             'base_url' => $this->base_url
@@ -500,13 +500,16 @@ class PayPalController extends Controller
                             'payment_id' => $payment->id
                         ]);
                     } else {
-                        $this->inventory_logger->error('Stock deduction failed', [
+                        // Payment already succeeded — never roll back.
+                        $this->inventory_logger->error('Stock deduction failed AFTER payment', [
                             'product_id' => $item->product_id,
                             'qty' => $item->quantity,
                             'order_id' => $order->id,
-                            'payment_id' => $payment->id
+                            'payment_id' => $payment->id,
+                            'note' => 'Payment succeeded. Manual fulfilment or refund required.',
                         ]);
-                        throw new Exception("Insufficient stock for product ID: {$item->product_id}");
+                        // Force-decrement so stock reflects the sale
+                        Product::where('id', $item->product_id)->decrement('stock_count', $item->quantity);
                     }
                 }
             }

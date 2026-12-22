@@ -156,24 +156,15 @@ class SaleController extends Controller
         $order_number = 'ord_' . Str::upper(Str::random(6)) . '_' . now()->format('dmy');
         $user_id = Auth::check() ? Auth::user()->id : null;
 
-        // Changed: Now using only mpesa
-        // if ($payment_method === 'kcb_mpesa') {
-        //     return $this->processKcbMpesaPayment($validated_data, $cart_items, $total_amount, $order_number, $user_id, $shipping_cost, $address, $location_name, $area_name);
-        // } else {
-        //     return $this->processPayStackPayment($validated_data, $cart_items, $total_amount, $order_number, $user_id, $shipping_cost, $address, $location_name, $area_name);
-        // }
+        $payment_method = $validated_data['payment_method'];
 
-        return $this->processMpesaPayment(
-            $validated_data,
-            $cart_items,
-            $total_amount,
-            $order_number,
-            $user_id,
-            $shipping_cost,
-            $address,
-            $location_name,
-            $area_name
-        );
+        return match($payment_method) {
+            'mpesa'    => $this->processMpesaPayment($validated_data, $cart_items, $total_amount, $order_number, $user_id, $shipping_cost, $address, $location_name, $area_name),
+            'paystack' => $this->processPayStackPayment($validated_data, $cart_items, $total_amount, $order_number, $user_id, $shipping_cost, $address, $location_name, $area_name),
+            'paypal'   => $this->processPayPalPayment($validated_data, $cart_items, $total_amount, $order_number, $user_id, $shipping_cost, $address, $location_name, $area_name),
+            'kcb_mpesa' => $this->processKcbMpesaPayment($validated_data, $cart_items, $total_amount, $order_number, $user_id, $shipping_cost, $address, $location_name, $area_name),
+            default    => $this->processMpesaPayment($validated_data, $cart_items, $total_amount, $order_number, $user_id, $shipping_cost, $address, $location_name, $area_name),
+        };
     }
 
     /**
@@ -243,8 +234,8 @@ class SaleController extends Controller
 
             Session::put(['order_number' => $order->order_number, 'order_id' => $order->id]);
 
-            // We no longer clear the cart here — we clear it only when
-            // the callback marks the order paid (or when user confirms on success page).
+            // Cart is consumed — order exists
+            Session::forget(['cart', 'cart_count']);
 
             session()->flash('notify', [
                 'message' => "{$response->response->CustomerMessage}. Please complete the payment on your phone for {$order->order_number}.",
@@ -307,6 +298,22 @@ class SaleController extends Controller
 
     private function processPayStackPayment($validated_data, $cart_items, $total_amount, $order_number, $user_id, $shipping_cost, $address, $location_name, $area_name)
     {
+        // Validate stock before creating the order
+        foreach ($cart_items as $item) {
+            $product = \App\Models\Products\Product::find($item->product->id);
+
+            if (!$product || $product->stock_count < $item->quantity) {
+                $available = $product ? $product->stock_count : 0;
+
+                session()->flash('notify', [
+                    'message' => "Sorry, '{$item->product->title}' only has {$available} left in stock. Please update your cart.",
+                    'type' => 'error',
+                ]);
+
+                return redirect()->route('cart-page');
+            }
+        }
+
         // Create order first with 'pending' status
         $order = $this->createOrder(
             $validated_data,
@@ -324,10 +331,46 @@ class SaleController extends Controller
         // Store order ID in session for reference on return
         session()->put('pending_paystack_order_id', $order->id);
 
-
         // Initialize Paystack transaction
         $paystackController = app(PaystackController::class);
         return $paystackController->initializeTransaction($order, $validated_data['email'], $total_amount);
+    }
+
+    private function processPayPalPayment($validated_data, $cart_items, $total_amount, $order_number, $user_id, $shipping_cost, $address, $location_name, $area_name)
+    {
+        // Validate stock before creating the order
+        foreach ($cart_items as $item) {
+            $product = \App\Models\Products\Product::find($item->product->id);
+
+            if (!$product || $product->stock_count < $item->quantity) {
+                $available = $product ? $product->stock_count : 0;
+
+                session()->flash('notify', [
+                    'message' => "Sorry, '{$item->product->title}' only has {$available} left in stock. Please update your cart.",
+                    'type' => 'error',
+                ]);
+
+                return redirect()->route('cart-page');
+            }
+        }
+
+        // Create the order
+        $order = $this->createOrder(
+            $validated_data,
+            $cart_items,
+            $total_amount,
+            $order_number,
+            $user_id,
+            $shipping_cost,
+            $address,
+            $location_name,
+            $area_name,
+            'paypal'
+        );
+
+        // Initialize PayPal payment (PayPalController handles the redirect to PayPal)
+        $paypalController = app(\App\Http\Controllers\Payments\PayPalController::class);
+        return $paypalController->initializePayment($order, $total_amount);
     }
 
         /**
@@ -511,13 +554,11 @@ class SaleController extends Controller
 
         session()->forget('order_number');
 
-        // if ($order->payment_method === 'kcb_mpesa') {
-        //     return view('pages.general.sales.success', compact('order_number', 'order'));
-        // } else {
-        //     return view('pages.general.sales.success-paystack', compact('order_number', 'order'));
-        // }
-
-        return view('pages.general.sales.success', compact('order_number', 'order'));
+        return match ($order->payment_method) {
+            'paystack' => view('pages.general.sales.success-paystack', compact('order_number', 'order')),
+            'paypal'   => view('pages.general.sales.success-paypal', compact('order_number', 'order')),
+            default    => view('pages.general.sales.success', compact('order_number', 'order')),
+        };
     }
 
     public function requestKCBSTKPush($order)
