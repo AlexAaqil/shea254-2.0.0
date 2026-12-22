@@ -47,14 +47,16 @@ class SaleController extends Controller
         $areas = DeliveryArea::orderBy('area_name')->get();
 
         // Check if we have stored form data from a previous failed payment
-        if (session()->has('checkout_form_data')) {
-            // Merge stored data with old input for the view
-            $stored_data = session('checkout_form_data');
-            foreach ($stored_data as $key => $value) {
-                if (!old($key)) {
-                    request()->merge([$key => $value]);
-                }
-            }
+        if (session()->has('checkout_form_data') && !old()) {
+            // // Merge stored data with old input for the view
+            // $stored_data = session('checkout_form_data');
+            // foreach ($stored_data as $key => $value) {
+            //     if (!old($key)) {
+            //         request()->merge([$key => $value]);
+            //     }
+            // }
+
+            session()->flashInput(session('checkout_form_data'));
         }
 
         // META TRACKING INITIATECHECKOUT EVENT
